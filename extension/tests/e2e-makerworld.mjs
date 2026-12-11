@@ -21,6 +21,29 @@ const { project, painted, catalog } = buildFixtures(work);
 buildExtension({ PN_PROFILES_DIR: catalog, PN_TEST_ORIGINS: ORIGIN, PN_REPORT_URL: `${ORIGIN}/report` });
 
 const page = readFileSync(join(ext, "tests/fixtures/makerworld.html"));
+// MakerWorld's page since December 2026: its printers are a filter menu, not a carousel, and
+// the closest carousel to the button is the photo gallery, which must be left alone.
+const gallery = `<div class="gallery"><div class="swiper"><div class="swiper-wrapper">
+  <div class="swiper-slide"><img alt=""></div><div class="swiper-slide"><img alt=""></div><div class="swiper-slide is-plate"></div>
+</div></div></div>`;
+const heading = `<div class="is-sticky"><div><h4>Print Files (1)</h4><div><button type="button" aria-expanded="false"><span>A1, P1S</span></button></div></div></div>`;
+const filterPage = page.toString()
+  .replaceAll(/<h4>Print Files \(1\)<\/h4>\s*<div class="swiper">[\s\S]*?<\/div><\/div>(?=\s*<div class="profiles">)/g, heading)
+  .replaceAll('<div class="section', '<div class="profile-module-box section')
+  .replace("<body>", `<body><div class="column">${gallery}`)
+  .replace("<!-- MakerWorld keeps hidden", "</div><!-- MakerWorld keeps hidden")
+  // The filter's menu: created outside the section when it opens, several printers at a time.
+  .replace("</script>", `
+    document.querySelector(".section:not(.mobile-box) button[aria-expanded]").addEventListener("click", () => {
+      const open = document.querySelector(".filter-popper");
+      if (open) return open.remove();
+      const popper = document.createElement("div");
+      popper.className = "MuiPopper-root filter-popper";
+      popper.innerHTML = '<div class="filter-menu-wrap"><div class="printer"><div>' + ["All Printers", "P1S", "A1", "A1 mini"]
+        .map((n) => '<button type="button" class="' + (/^(P1S|A1)$/.test(n) ? "selected " : "") + 'native">' + n + "</button>").join("") + "</div></div></div>";
+      document.body.append(popper);
+    });
+  </script>`);
 let projectBytes = readFileSync(project);
 let f3mfStatus = 200;
 let slowFile = false;
@@ -39,6 +62,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.url === "/") return res.writeHead(200, { "content-type": "text/html" }).end(page);
+  if (req.url === "/filter") return res.writeHead(200, { "content-type": "text/html" }).end(filterPage);
   if (req.url.startsWith("/api/v1/design-service/instance/1/f3mf")) {
     if (f3mfStatus !== 200) return res.writeHead(f3mfStatus).end();
     return res.writeHead(200, { "content-type": "application/json" })
@@ -282,6 +306,53 @@ try {
   await setPrinters([]);
   await mw.waitForFunction(() => !document.querySelector("[data-pn-divider], [data-pn-printer]"), { timeout: 10_000 });
   console.log("OK: printers MakerWorld lists go first and keep its button; divider and chips follow My printers");
+
+  // 10. Printers as a filter menu: ours in it, the gallery untouched.
+  projectBytes = readFileSync(project);
+  const shown = ".section:not(.mobile-box)";
+  const until = (text) => mw.waitForFunction((s, wanted) => document.querySelector(`${s} .primaryButton span`).textContent === wanted,
+    { timeout: 120_000 }, shown, text);
+  await mw.goto(`${ORIGIN}/filter`);
+  await setPrinters([c5p]);
+  const filterButton = `${shown} button[aria-expanded]`;
+  const rowChip = '.filter-menu-wrap [data-pn-printer="c5p"]';
+  await mw.waitForSelector(filterButton);
+  await mw.waitForFunction(() => document.querySelector("iframe[src*='bridge.html']"));
+  await new Promise((r) => setTimeout(r, 1_000)); // the printers are loaded
+  const menuTexts = () => mw.$$eval(".filter-menu-wrap button", (b) => b.map((x) => x.textContent).join());
+  await mw.click(filterButton);
+  await mw.waitForSelector(rowChip, { timeout: 30_000 });
+  if (await menuTexts() !== "All Printers,Creator 5 Pro,P1S,A1,A1 mini") throw new Error(`filter menu: ${await menuTexts()}`);
+  await mw.click(rowChip);
+  await until("Download for Creator 5 Pro");
+  if (await mw.$eval(rowChip, (e) => e.ariaPressed) !== "true") throw new Error("row chip not selected");
+  if (await mw.$$eval(".filter-menu-wrap .selected", (b) => b.map((x) => x.textContent).join()) !== "Creator 5 Pro,P1S,A1") throw new Error("selection in the filter menu");
+  // Closed and opened again (MakerWorld makes a new menu), it is still selected.
+  await mw.click(filterButton);
+  await mw.waitForFunction(() => !document.querySelector(".filter-menu-wrap"));
+  if (await mw.$eval(filterButton, (b) => b.dataset.pnFilter) !== "Creator 5 Pro") throw new Error("the filter's button does not say the printer");
+  await mw.click(filterButton);
+  await mw.waitForSelector(`${rowChip}.selected`);
+  const before = (await options.evaluate(() => chrome.downloads.search({}))).filter((d) => d.state === "complete").length;
+  await mw.click(`${shown} .primaryButton`);
+  await until("Saved ✓");
+  await until("Download for Creator 5 Pro");
+  const after = (await options.evaluate(() => chrome.downloads.search({}))).filter((d) => d.state === "complete").length;
+  if (after !== before + 1) throw new Error(`${after - before} files saved from the filter layout`);
+  // A second click gives MakerWorld its button back; so does "All printers".
+  await mw.click(rowChip);
+  await until("Open in Bambu Studio");
+  await mw.click(rowChip);
+  await until("Download for Creator 5 Pro");
+  await mw.click(".filter-menu-wrap button:first-child");
+  await until("Open in Bambu Studio");
+  if (await mw.$(`${rowChip}.selected`)) throw new Error("still selected after All printers");
+  if (await mw.$eval(".gallery", (g) => g.querySelectorAll(".swiper-slide").length !== 3 || !!g.querySelector("[data-pn-printer], [data-pn-divider], [data-pn-mine]"))) {
+    throw new Error("the photo gallery was changed");
+  }
+  await setPrinters([]);
+  await mw.waitForFunction(() => !document.querySelector("[data-pn-printer]"), { timeout: 10_000 });
+  console.log("OK: printers as a filter menu: ours in it, conversion, gallery untouched");
 } finally {
   await browser.close();
   server.close();

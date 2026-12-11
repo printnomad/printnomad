@@ -1,12 +1,13 @@
 // MakerWorld integration (content script).
 //
-// In "Print Files", the printers of My printers that MakerWorld does not list get a chip
-// that looks like MakerWorld's own. With one selected, the green button and its menu
+// In "Print Files", the printers of My printers that MakerWorld does not list get a chip:
+// in the menu of its printer filter or, where MakerWorld still shows its printers as a
+// carousel (before December 2026), in the carousel. With one selected, the green button and its menu
 // offer "Download for <printer>": MakerWorld's own 3MF download is captured (see
 // main-world.ts), converted by the bridge page and saved.
 //
 // MakerWorld's class names are generated (mw-css-…): elements are found by structure
-// (span.primaryButton, .swiper-wrapper, MUI menus) and by "3MF" in menu texts.
+// (span.primaryButton, .profile-module-box, .swiper-wrapper, MUI menus) and by "3MF" in menu texts.
 import { CONFIG } from "../config.ts";
 import type { Failure } from "../engine/protocol.ts";
 import { clipboardReport } from "../lib/report-copy.ts";
@@ -34,7 +35,10 @@ const alive = () => !!chrome.runtime?.id;
 
 interface Section {
   root: HTMLElement;
-  wrapper: HTMLElement;
+  /** MakerWorld's printer carousel; null where its printers are a filter menu instead. */
+  wrapper: HTMLElement | null;
+  /** The button that opens the printer filter, where there is no carousel. */
+  filter: HTMLElement | null;
   button: HTMLElement;
   arrow: HTMLElement | null;
 }
@@ -82,15 +86,27 @@ const bridge = (() => {
 })();
 
 // --- finding MakerWorld's pieces ----------------------------------------------
+/** The page has other carousels (its photo gallery): the printers' has text and no pictures. */
+function isPrinterCarousel(wrapper: HTMLElement): boolean {
+  const natives = nativeSlides(wrapper);
+  return natives.length > 0 && natives.every((s) => !!s.textContent?.trim() && !s.querySelector("img, picture, video"));
+}
+
 function sections(): Section[] {
   const out: Section[] = [];
   for (const button of document.querySelectorAll<HTMLElement>("span.primaryButton")) {
+    const box = button.closest<HTMLElement>(".profile-module-box");
     let root: HTMLElement | null = button;
-    for (let i = 0; i < 12 && root && !root.querySelector(".swiper-wrapper"); i++) root = root.parentElement;
-    const wrapper = root?.querySelector<HTMLElement>(".swiper-wrapper");
-    if (!root || !wrapper) continue;
+    let wrapper: HTMLElement | null = null;
+    for (let i = 0; i < 12 && root; i++) {
+      wrapper = [...root.querySelectorAll<HTMLElement>(".swiper-wrapper")].find(isPrinterCarousel) ?? null;
+      if (wrapper || root === box) break; // never look outside the section
+      root = root.parentElement;
+    }
+    const filter = box?.querySelector<HTMLElement>("button[aria-expanded]") ?? null; // the first: printers; then colours
+    if (!root || (!wrapper && !filter)) continue;
     const arrow = button.parentElement?.querySelector<HTMLElement>(".icon-box") ?? null;
-    out.push({ root, wrapper, button, arrow });
+    out.push({ root, wrapper, filter: wrapper ? null : filter, button, arrow });
   }
   return out;
 }
@@ -147,11 +163,59 @@ function centerDivider(divider: HTMLElement): boolean {
 }
 
 /**
+ * The open menu of MakerWorld's printer filter: its "All printers", then ours, then the rest.
+ * It is created when it opens, outside the section. Its own chips stay what they are, a filter
+ * of the print profiles that takes several printers; ours only choose what to convert for.
+ */
+function injectFilterMenu() {
+  const list = document.querySelector<HTMLElement>(".filter-menu-wrap .printer button:not([data-pn-printer])")?.parentElement;
+  if (!list || !sections().some((s) => s.filter)) return;
+  const buttons = [...list.querySelectorAll<HTMLElement>(":scope > button")];
+  const natives = buttons.filter((b) => !b.dataset.pnPrinter);
+  const wanted = planChips(natives.map((b) => b.textContent ?? ""), printers).inject;
+  for (const b of buttons) {
+    if (b.dataset.pnPrinter && !wanted.some((p) => p.id === b.dataset.pnPrinter && p.label === b.textContent)) b.remove();
+  }
+  let after = natives[0];
+  for (const printer of wanted) {
+    let chip = list.querySelector<HTMLElement>(`:scope > [data-pn-printer="${CSS.escape(printer.id)}"]`);
+    if (!chip) {
+      chip = natives[0].cloneNode(false) as HTMLElement; // MakerWorld's look, in its light and dark themes
+      chip.classList.remove("selected");
+      chip.dataset.pnPrinter = printer.id;
+      chip.textContent = printer.label;
+      chip.title = t("mw_chip_title", printer.label);
+      chip.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (active?.id === printer.id) deactivate();
+        else activate(printer);
+      });
+    }
+    if (after.nextElementSibling !== chip) after.after(chip);
+    after = chip;
+    const selected = active?.id === printer.id;
+    if (chip.classList.contains("selected") !== selected) chip.classList.toggle("selected", selected);
+    if (chip.ariaPressed !== String(selected)) chip.ariaPressed = String(selected);
+  }
+  if (wanted.length) prepare();
+}
+
+/** With the menu closed, the filter's button says which printer of ours is chosen (drawn by CSS). */
+function paintFilter(section: Section) {
+  if (!section.filter) return;
+  if (active) section.filter.dataset.pnFilter = active.label;
+  else delete section.filter.dataset.pnFilter;
+}
+
+/**
  * The order in the carousel: MakerWorld's "All", my printers (its chips first, then ours),
  * a divider, and the rest of its chips. Slides stay in their parent, so React keeps them.
  */
 function injectChips(section: Section) {
-  const natives = nativeSlides(section.wrapper);
+  const { wrapper } = section;
+  if (!wrapper) return;
+  const natives = nativeSlides(wrapper);
   const template = natives[1] ?? natives[0];
   if (!template) return;
   const others = natives.slice(1);
@@ -160,7 +224,7 @@ function injectChips(section: Section) {
   let changed = false;
 
   const wanted = new Set(plan.inject.map((p) => p.id));
-  for (const slide of slides(section.wrapper)) {
+  for (const slide of slides(wrapper)) {
     if (slide.dataset.pnPrinter && !wanted.has(slide.dataset.pnPrinter)) {
       if (slide.querySelector(".selected")) deactivate();
       slide.remove();
@@ -168,9 +232,9 @@ function injectChips(section: Section) {
     }
   }
   const ours = plan.inject.map((printer) =>
-    section.wrapper.querySelector<HTMLElement>(`:scope > [data-pn-printer="${CSS.escape(printer.id)}"]`) ?? newChip(printer, template));
+    wrapper.querySelector<HTMLElement>(`:scope > [data-pn-printer="${CSS.escape(printer.id)}"]`) ?? newChip(printer, template));
 
-  let divider = section.wrapper.querySelector<HTMLElement>(":scope > [data-pn-divider]");
+  let divider = wrapper.querySelector<HTMLElement>(":scope > [data-pn-divider]");
   const showDivider = mine.length + ours.length > 0 && others.length > mine.length;
   if (showDivider && !divider) {
     divider = document.createElement("div");
@@ -205,6 +269,7 @@ function injectChips(section: Section) {
 }
 
 function paintSelection(section: Section) {
+  if (!section.wrapper) return;
   for (const slide of slides(section.wrapper)) {
     const chip = chipOf(slide);
     if (!chip) continue;
@@ -225,7 +290,7 @@ const hiddenSelection = new Set<HTMLElement>();
 /** React marks its chips by class: take "All" back before the browser paints it. */
 const watchedWrappers = new WeakSet<HTMLElement>();
 function watchSelection(section: Section) {
-  if (watchedWrappers.has(section.wrapper)) return;
+  if (!section.wrapper || watchedWrappers.has(section.wrapper)) return;
   watchedWrappers.add(section.wrapper);
   new MutationObserver(() => {
     if (alive() && active) paintSelection(section);
@@ -241,7 +306,7 @@ function activate(printer: PagePrinter) {
   active = printer; // before the click: "All" must not show as selected, not even for a moment
   if (first) {
     const section = visibleSection();
-    const all = section && chipOf(nativeSlides(section.wrapper)[0]);
+    const all = section?.wrapper && chipOf(nativeSlides(section.wrapper)[0]);
     if (all && !all.classList.contains("selected")) nativeClick(all);
   }
   reconcile();
@@ -421,7 +486,7 @@ const hideMenus = (() => {
       display: inline-flex !important; align-items: center; gap: 6px;
       background-color: #E4F1EE !important; color: #245E53 !important;
     }
-    [data-pn-mine]::before {
+    [data-pn-mine]::before, .filter-menu-wrap [data-pn-printer]::before {
       content: ""; flex: none; width: 13px; height: 12px;
       background:
         linear-gradient(currentColor, currentColor) center 0 / 5px 2px no-repeat,
@@ -429,6 +494,8 @@ const hideMenus = (() => {
         linear-gradient(#FA6831, #FA6831) center 6px / 11px 2px no-repeat,
         linear-gradient(#3D8BFD, #3D8BFD) center 9px / 13px 3px no-repeat;
     }
+    .filter-menu-wrap [data-pn-printer] { display: inline-flex; align-items: center; gap: 6px; }
+    [data-pn-filter]::before { content: attr(data-pn-filter) ","; margin-right: -2px; white-space: nowrap; }
     [data-pn-mine].selected { background-color: #2E7466 !important; color: #fff !important; }
     [data-pn-busy] { position: relative !important; box-sizing: border-box; }
     [data-pn-busy] > :not([data-pn-loading]) { visibility: hidden; }
@@ -740,10 +807,12 @@ function showError(failure: Pick<Failure, "code" | "message" | "suggestion"> | u
 // --- wiring -------------------------------------------------------------------------
 function reconcile() {
   if (!alive()) return;
+  injectFilterMenu();
   for (const section of sections()) {
     watchSelection(section);
     injectChips(section);
     paintSelection(section);
+    paintFilter(section);
     paintButton(section, statusText ?? undefined, statusLoading);
   }
 }
@@ -752,8 +821,11 @@ function reconcile() {
 document.addEventListener("click", (e) => {
   const target = e.target as Element | null;
   if (!alive() || !target || triggering || target.closest("[data-pn-item]")) return;
+  // "All printers" in the filter's menu starts over, ours included.
+  const choice = target.closest<HTMLElement>(".filter-menu-wrap .printer button");
+  if (choice && !choice.previousElementSibling) deactivate();
   const slide = target.closest<HTMLElement>(".swiper-slide");
-  if (slide && !slide.dataset.pnPrinter && sections().some((s) => s.wrapper.contains(slide))) {
+  if (slide && !slide.dataset.pnPrinter && sections().some((s) => s.wrapper?.contains(slide))) {
     deactivate(slide.textContent ?? "");
     return;
   }
@@ -774,6 +846,7 @@ const observer = new MutationObserver(() => {
   // MakerWorld rewrites the button's label while downloading: put ours back before the browser
   // paints (observers run first), or its text flashes on the button.
   if (active || statusText) for (const section of sections()) paintButton(section, statusText ?? undefined, statusLoading);
+  injectFilterMenu(); // before the menu is first painted
   if (scheduled) return;
   scheduled = true;
   setTimeout(() => {
@@ -792,10 +865,13 @@ async function loadPrinters() {
   if (active && !printers.some((p) => p.id === active!.id)) active = null;
   reconcile();
   // A chip of ours is on the page: get the engine and profiles ready for the click.
-  if (!prepared && document.querySelector("[data-pn-printer]")) {
-    prepared = true;
-    void bridge.call({ type: "prepare" }).catch(() => (prepared = false));
-  }
+  if (document.querySelector("[data-pn-printer]")) prepare();
+}
+
+function prepare() {
+  if (prepared) return;
+  prepared = true;
+  void bridge.call({ type: "prepare" }).catch(() => (prepared = false));
 }
 
 chrome.storage.onChanged.addListener((changes) => {
