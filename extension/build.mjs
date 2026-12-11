@@ -1,17 +1,17 @@
 // Builds the unpacked extension into dist/ (CSS is compiled afterwards by `npm run build:css`).
 //
 //   node build.mjs                        → dist/
-//   PN_PROFILES_DIR=<catalog dir> node build.mjs
-//       also bundles the profiles listed in config.json (fallbackProfiles: vendor
+//       Bundles the profiles listed in config.json (fallbackProfiles: vendor
 //       names or "*" for every vendor of a slicer) from a catalog built by
-//       tools/build_profile_catalog.py. Bundles are stored gzipped (JSON shrinks ~17×);
+//       `npm run catalog`, or from PN_PROFILES_DIR=<catalog dir>. Bundles are stored gzipped (JSON shrinks ~17×);
 //       the extension decompresses them when it uses them.
 //   PN_RELEASE=1: no source maps (see package.mjs, which makes the store package).
 import { build } from "esbuild";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { profilesDir as findProfiles } from "./profiles-dir.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, "dist");
@@ -20,6 +20,9 @@ const config = JSON.parse(readFileSync(join(here, "config.json"), "utf8"));
 const coreDir = join(here, "..", "core", "src", "printnomad");
 // Files Pyodide needs at runtime (the rest of the npm package is for Node).
 const PYODIDE_FILES = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
+
+// Before emptying dist/: without a catalog the last good build stays.
+const profilesDir = findProfiles();
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
@@ -108,35 +111,30 @@ const core = {};
 })(coreDir);
 writeFileSync(join(dist, "core.json"), JSON.stringify(core));
 
-const profilesDir = process.env.PN_PROFILES_DIR;
-if (profilesDir) {
-  const catalog = JSON.parse(readFileSync(join(profilesDir, "catalog.json"), "utf8"));
-  const slicers = {};
-  for (const [slicer, vendors] of Object.entries(config.fallbackProfiles)) {
-    const entry = catalog.slicers[slicer];
-    if (!entry) {
-      console.warn(`fallback profiles: ${slicer} is not in ${profilesDir}/catalog.json, skipped`);
-      continue;
-    }
-    const listed = vendors === "*" ? Object.keys(entry.vendors) : vendors;
-    const wanted = new Set(listed.flatMap((v) => [v, ...(entry.vendors[v]?.depends ?? [])]));
-    const kept = {};
-    for (const v of wanted) {
-      if (!entry.vendors[v]) throw new Error(`fallback vendor ${slicer}/${v} is not in the catalog`);
-      const bundle = `${entry.vendors[v].bundle}.gz`;
-      mkdirSync(dirname(join(dist, "profiles", bundle)), { recursive: true });
-      writeFileSync(join(dist, "profiles", bundle), gzipSync(readFileSync(join(profilesDir, entry.vendors[v].bundle)), { level: 9 }));
-      // sha256 stays the one of the uncompressed bundle: it is checked after decompressing.
-      kept[v] = { ...entry.vendors[v], bundle };
-      for (const cover of Object.values(kept[v].covers ?? {})) {
-        mkdirSync(dirname(join(dist, "profiles", cover)), { recursive: true });
-        cpSync(join(profilesDir, cover), join(dist, "profiles", cover));
-      }
-    }
-    slicers[slicer] = { ...entry, vendors: kept };
+const catalog = JSON.parse(readFileSync(join(profilesDir, "catalog.json"), "utf8"));
+const slicers = {};
+for (const [slicer, vendors] of Object.entries(config.fallbackProfiles)) {
+  const entry = catalog.slicers[slicer];
+  if (!entry) {
+    console.warn(`fallback profiles: ${slicer} is not in ${profilesDir}/catalog.json, skipped`);
+    continue;
   }
-  writeFileSync(join(dist, "profiles", "catalog.json"), JSON.stringify({ ...catalog, slicers }));
-} else if (!existsSync(join(dist, "profiles"))) {
-  console.warn("PN_PROFILES_DIR not set: no fallback profiles bundled");
+  const listed = vendors === "*" ? Object.keys(entry.vendors) : vendors;
+  const wanted = new Set(listed.flatMap((v) => [v, ...(entry.vendors[v]?.depends ?? [])]));
+  const kept = {};
+  for (const v of wanted) {
+    if (!entry.vendors[v]) throw new Error(`fallback vendor ${slicer}/${v} is not in the catalog`);
+    const bundle = `${entry.vendors[v].bundle}.gz`;
+    mkdirSync(dirname(join(dist, "profiles", bundle)), { recursive: true });
+    writeFileSync(join(dist, "profiles", bundle), gzipSync(readFileSync(join(profilesDir, entry.vendors[v].bundle)), { level: 9 }));
+    // sha256 stays the one of the uncompressed bundle: it is checked after decompressing.
+    kept[v] = { ...entry.vendors[v], bundle };
+    for (const cover of Object.values(kept[v].covers ?? {})) {
+      mkdirSync(dirname(join(dist, "profiles", cover)), { recursive: true });
+      cpSync(join(profilesDir, cover), join(dist, "profiles", cover));
+    }
+  }
+  slicers[slicer] = { ...entry, vendors: kept };
 }
+writeFileSync(join(dist, "profiles", "catalog.json"), JSON.stringify({ ...catalog, slicers }));
 console.log(`built ${pkg.name} into ${relative(process.cwd(), dist) || "."}`);

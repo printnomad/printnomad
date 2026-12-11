@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
+    "catalog": "cd .. && tools/build_release_catalog.sh extension/.catalog",
     "build:css": "tailwindcss -i src/styles.css -o dist/styles.css --minify",
     "build": "node build.mjs && npm run build:css",
     "package": "node package.mjs",

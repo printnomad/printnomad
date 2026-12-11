@@ -6,11 +6,12 @@ Thanks for helping! This guide covers the workflow and the rules that keep the p
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install -e core pytest ruff
+.venv/bin/pip install -e core pytest ruff pillow
 (cd orca-plugin/ui && npm ci)          # plugin panel: Tailwind build and DOM tests
 .venv/bin/ruff check . && .venv/bin/pytest
 
 cd extension && npm ci
+PYTHON="$PWD/../.venv/bin/python" npm run catalog   # once: slicer profiles (needs Pillow)
 npm run build && npm run typecheck && npm test
 npm run test:e2e                       # real browser; see extension/README.md
 ```
