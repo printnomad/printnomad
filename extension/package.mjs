@@ -1,14 +1,15 @@
 // Makes the Chrome Web Store package: a release build, checked, zipped into out/.
 //
-//   PN_PROFILES_DIR=<catalog dir> npm run package
+//   npm run package
 //
-// The catalog comes from tools/build_release_catalog.sh. The checks stop a package that would
+// The catalog comes from `npm run catalog`, or PN_PROFILES_DIR=<catalog dir>. The checks stop a package that would
 // not work for users or that holds test settings.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { profilesDir } from "./profiles-dir.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, "dist");
@@ -17,10 +18,10 @@ const fail = (message) => {
   process.exit(1);
 };
 
-if (!process.env.PN_PROFILES_DIR) fail("set PN_PROFILES_DIR to a catalog (tools/build_release_catalog.sh)");
+const catalogDir = profilesDir();
 for (const name of ["PN_TEST_ORIGINS", "PN_REPORT_URL"]) if (process.env[name]) fail(`unset ${name}: it is for tests`);
 
-const env = { ...process.env, PN_RELEASE: "1" };
+const env = { ...process.env, PN_RELEASE: "1", PN_PROFILES_DIR: catalogDir };
 execFileSync(process.execPath, ["build.mjs"], { cwd: here, env, stdio: "inherit" });
 execFileSync("npm", ["run", "-s", "build:css"], { cwd: here, env, stdio: "inherit" });
 

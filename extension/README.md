@@ -32,13 +32,15 @@ Extensions cannot read the installed slicer's folders (Chromium blocks them); se
 To make the Chrome Web Store package (`out/printnomad-<version>.zip`, no source maps, checked):
 
 ```sh
-(cd .. && tools/build_release_catalog.sh /tmp/pn-catalog)    # pinned slicer tags
-PN_PROFILES_DIR=/tmp/pn-catalog/site npm run package
+npm run catalog    # once, and again when the pinned slicer tags change
+npm run package
 ```
 
 The beta ships its profiles in the package (`catalogUrl` is empty), so it makes no request to any catalog.
 
-To bundle fallback profiles, build a catalog first and point the build at it (from a
+`npm run catalog` downloads the slicers' profiles into `.catalog/` (needs Python with Pillow;
+set `PYTHON` to choose it). Every build uses that copy and stops if it is missing. To use
+another catalog, build it and point the build at it (from a
 repository checkout, or with `--from-app` from an installed app when its repository
 lags behind):
 

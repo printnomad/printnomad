@@ -87,7 +87,7 @@
       });
       // Like MakerWorld: a floating MUI popper anchored right below the button, as wide as it.
       document.querySelector(".section:not(.mobile-box) .icon-box").addEventListener("click", () => {
-        const open = document.querySelector(".MuiPopper-root");
+        const open = document.querySelector(".MuiPopper-root:not(.filter-popper)");
         if (open) return open.remove();
         const control = document.querySelector(".section:not(.mobile-box) .btn").getBoundingClientRect();
         const root = document.createElement("div");
