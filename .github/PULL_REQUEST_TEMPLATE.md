@@ -4,6 +4,8 @@
 
 ## Evidence
 
+Flujo principal probado con sesión: <qué y cómo>
+
 <!-- Tests added; for slicer behaviour, the source code reference or the slicing result (tools/validate_orca.py). -->
 
 ## Checklist
