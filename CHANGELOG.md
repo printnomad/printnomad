@@ -4,6 +4,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- **MakerWorld's new page (December 2026)**, where its printers are a filter menu: your printers are in that menu. They were being added to the photo gallery instead.
+
+### Added
+- **The Flashforge Creator 5** is now in the printer picker.
+
 ### Changed
 - **Names follow the new [glossary](GLOSSARY.md).** The filament assignment option is now `assignment_mode` (`--assignment-mode` in the CLI) and its "depends on the slicer" choice is `by_slicer`; saved extension settings are updated automatically, and `--map-mode` and `slicer` are still accepted. In the JSON report, `issues` is now `failures`. The core modules `issues` and `repair` are now `error_codes` and `review`.
 - **On MakerWorld, your printers come first**, followed by a divider and the model's other printers. They carry PrintNomad's mark and colours. Adding a printer saves it right away; Edit is there to change it. Bambu Lab printers keep MakerWorld's own button and are no longer converted there.

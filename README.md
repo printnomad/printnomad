@@ -35,7 +35,7 @@ You can also convert a `.3mf` file you already have from the extension's page:
 | Creality | K1C, K2 Plus, Ender-3 V3 SE | OrcaSlicer |
 | Elegoo | Centauri Carbon, Centauri Carbon 2, Neptune 4 Pro | OrcaSlicer |
 | Anycubic | Kobra 3, Kobra S1 | OrcaSlicer |
-| Flashforge | Creator 5 Pro, AD5X, Adventurer 5M | Flash Studio |
+| Flashforge | Creator 5, Creator 5 Pro, AD5X, Adventurer 5M | Flash Studio |
 | Snapmaker | U1 | OrcaSlicer |
 
 ![Choosing a printer from the list of supported models](docs/images/add-printer.png)
