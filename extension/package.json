@@ -1,6 +1,6 @@
 {
   "name": "printnomad-extension",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "PrintNomad browser extension: converts 3MF projects from model repositories for your printer",
   "license": "AGPL-3.0-or-later",
